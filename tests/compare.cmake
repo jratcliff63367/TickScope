@@ -1,0 +1,12 @@
+foreach(program TickScopeArena TickScopeArenaProfile)
+  execute_process(COMMAND "${DIR}/${program}" --port 19140 --ticks 48 --burst 1 --players 16
+                  OUTPUT_VARIABLE result RESULT_VARIABLE code TIMEOUT 15)
+  if(NOT code EQUAL 0 OR NOT result MATCHES "ticks=48 checksum=[0-9]+")
+    message(FATAL_ERROR "${program} failed: ${code}")
+  endif()
+  message(STATUS "${program}: ${result}")
+  if(DEFINED previous AND NOT result STREQUAL previous)
+    message(FATAL_ERROR "Builds produced different work")
+  endif()
+  set(previous "${result}")
+endforeach()

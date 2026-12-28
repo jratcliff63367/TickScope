@@ -1,0 +1,4 @@
+BasedOnStyle: Microsoft
+ColumnLimit: 112
+IndentWidth: 4
+AllowShortFunctionsOnASingleLine: Empty

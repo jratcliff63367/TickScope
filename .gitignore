@@ -1,0 +1,6 @@
+/build*/
+/dist/
+*.tar.gz*
+*.ticks
+*.trace.json
+__pycache__/

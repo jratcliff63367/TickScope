@@ -1,0 +1,50 @@
+name: Build and test TickScope
+on:
+  push:
+    branches: [main, "release/v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash package.sh
+      - name: Verify extracted binaries
+        run: |
+          cd dist
+          sha256sum -c *.sha256
+          tar xzf TickScope-0.1.0-linux-x86_64.tar.gz
+          cd TickScope-0.1.0-linux-x86_64
+          ./TickScopeTests
+          ./TickScopeBench
+          python3 ../../tests/integration.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TickScope-linux-x86_64
+          path: dist/*.tar.gz*
+  publish:
+    needs: linux
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/v0.1.0'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: TickScope-linux-x86_64
+          path: dist
+      - name: Publish verified kit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum -c *.sha256)
+          gh release create v0.1.0 --target "$GITHUB_SHA" --title "TickScope 0.1.0 • Ubuntu x86-64 / WSL2" --notes-file RELEASE.md dist/*.tar.gz*

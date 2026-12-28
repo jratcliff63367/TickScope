@@ -1,0 +1,1079 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>TickScope · Live inspector</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0e1118;
+      --tile: #151a24;
+      --edge: #293140;
+      --label: #a1afc4;
+      --mint: #56e0bb;
+      --amber: #ffb366;
+      --mono: Consolas, "Liberation Mono", monospace;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: #ecf0f7;
+      font:
+        14px/1.45 system-ui,
+        sans-serif;
+    }
+    main {
+      max-width: 2020px;
+      margin: auto;
+      padding: 0 24px 24px;
+    }
+    header,
+    .row,
+    .bar,
+    .title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header {
+      padding: 16px 0;
+      border-bottom: 1px solid var(--edge);
+      margin-bottom: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 22px;
+      letter-spacing: -0.8px;
+      font-weight: 650;
+      margin-right: 10px;
+    }
+    .bar {
+      gap: 6px;
+    }
+    .push {
+      margin-left: auto;
+    }
+    small,
+    .muted,
+    label,
+    footer {
+      color: var(--label);
+      font-size: 12px;
+    }
+    .num,
+    output,
+    td:not(:first-child) {
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+    }
+    button,
+    select,
+    .file {
+      font: 500 13px system-ui;
+      border-radius: 6px;
+      padding: 7px 11px;
+      background: #1f2734;
+      border: 1px solid #323e50;
+      color: #e0e6f1;
+      cursor: pointer;
+    }
+    button:hover,
+    .file:hover,
+    select:hover {
+      border-color: var(--mint);
+      color: white;
+    }
+    button:disabled,
+    fieldset:disabled {
+      opacity: 0.48;
+      cursor: default;
+    }
+    .primary,
+    .primary:hover {
+      background: var(--mint);
+      color: #092920;
+      border-color: var(--mint);
+      font-weight: 650;
+    }
+    #connection {
+      color: var(--amber);
+      background: #33281e;
+      border-radius: 4px;
+      padding: 4px 9px;
+      font: 12px var(--mono);
+    }
+    #connection.live {
+      color: var(--mint);
+      background: #15362f;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 266px;
+      gap: 16px;
+    }
+    article,
+    aside,
+    .metrics {
+      background: var(--tile);
+      border: 1px solid var(--edge);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    article + article {
+      margin-top: 14px;
+    }
+    .title {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--edge);
+    }
+    h2 {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.1px;
+      margin: 0;
+    }
+    h3 {
+      color: var(--label);
+      font-size: 11px;
+      letter-spacing: 1.3px;
+      text-transform: uppercase;
+      margin: 0 0 12px;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      margin-bottom: 14px;
+    }
+    .metrics > div {
+      padding: 12px 18px;
+      border-right: 1px solid var(--edge);
+    }
+    .metrics > div:last-child {
+      border: 0;
+    }
+    .metrics b {
+      display: block;
+      font: 600 clamp(18px, 1.8vw, 28px) var(--mono);
+      letter-spacing: -1px;
+      margin-top: 4px;
+    }
+    #duration {
+      color: var(--mint);
+    }
+    canvas {
+      width: 100%;
+      display: block;
+      touch-action: none;
+    }
+    #overview {
+      height: 122px;
+      cursor: crosshair;
+    }
+    #flame {
+      cursor: grab;
+      min-height: 160px;
+    }
+    #flame:active {
+      cursor: grabbing;
+    }
+    #tip {
+      position: fixed;
+      z-index: 10;
+      background: #060910f5;
+      box-shadow: 0 5px 20px #0006;
+      border: 1px solid #42516a;
+      border-radius: 5px;
+      padding: 9px 12px;
+      font: 12px var(--mono);
+      pointer-events: none;
+      white-space: pre-line;
+    }
+    footer {
+      padding: 9px 15px;
+      border-top: 1px solid var(--edge);
+    }
+    fieldset,
+    .block {
+      padding: 16px;
+      min-width: 0;
+      margin: 0;
+      border: 0;
+      border-bottom: 1px solid var(--edge);
+    }
+    fieldset:last-child {
+      border: 0;
+    }
+    input {
+      accent-color: var(--mint);
+      vertical-align: middle;
+    }
+    input[type="range"] {
+      width: 100%;
+      height: 5px;
+      margin: 12px 0 15px;
+      cursor: pointer;
+    }
+    input[type="number"] {
+      width: 60px;
+      padding: 5px;
+      background: #10151d;
+      border: 1px solid var(--edge);
+      border-radius: 5px;
+    }
+    output {
+      color: #edf3ff;
+    }
+    label {
+      display: block;
+      color: #bcc9db;
+      font-size: 13px;
+    }
+    #filters {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px 3px;
+    }
+    #filters label {
+      font-size: 12px;
+    }
+    .dot {
+      display: inline-block;
+      height: 8px;
+      width: 8px;
+      border-radius: 50%;
+      margin-right: 6px;
+    }
+    #mode {
+      width: 100%;
+      margin-bottom: 14px;
+    }
+    #burst,
+    #spike {
+      width: 100%;
+      margin-top: 8px;
+    }
+    #spike {
+      color: var(--amber);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: right;
+      font-size: 12px;
+    }
+    th,
+    td {
+      padding: 7px 15px;
+      border-bottom: 1px solid var(--edge);
+    }
+    th {
+      font-weight: 500;
+      color: var(--label);
+    }
+    td:first-child,
+    th:first-child {
+      text-align: left;
+    }
+    tr:hover {
+      background: #202937;
+    }
+    #events {
+      color: var(--amber);
+      font-size: 12px;
+      white-space: pre-line;
+      max-height: 150px;
+      overflow: auto;
+    }
+    #events button {
+      font: 11px var(--mono);
+      margin-bottom: 4px;
+      width: 100%;
+      text-align: left;
+    }
+    #notice {
+      color: var(--amber);
+      font-size: 13px;
+    }
+    #notice:empty {
+      display: none;
+    }
+    aside {
+      align-self: start;
+    }
+    #counters {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 6px;
+      color: var(--label);
+      font-size: 12px;
+    }
+    #counters b {
+      font: 13px var(--mono);
+      color: #e8edf4;
+    }
+    #tick {
+      color: var(--mint);
+    }
+    #origin {
+      font: 12px var(--mono);
+    }
+    #range {
+      width: 100px;
+      margin: 0;
+      accent-color: #9eaffc;
+    }
+    @media (max-width: 1000px) {
+      .layout {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      aside {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .metrics > div {
+        padding: 10px;
+      }
+      main {
+        padding: 0 10px;
+      }
+    }
+    @media (max-width: 620px) {
+      .metrics {
+        grid-template-columns: repeat(3, 1fr);
+      }
+      aside {
+        display: block;
+      }
+      .title {
+        padding: 9px;
+      }
+      th,
+      td {
+        padding: 6px;
+      }
+      .table {
+        overflow: auto;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <div class="brand">
+        <svg
+          width="34"
+          height="30"
+          viewBox="0 0 34 30"
+          fill="none"
+          stroke="#56e0bb"
+          stroke-width="3.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M2 16h6l4-12 7 22 4-14 3 4h6" /></svg
+        >TickScope
+      </div>
+      <span id="connection">Connecting</span><span id="origin" class="muted">127.0.0.1:SOURCE_PORT</span>
+      <div class="bar push">
+        <button id="freeze" class="primary">Pause view</button><button id="save">Save capture</button
+        ><label class="file">Open capture<input hidden type="file" id="load" accept=".ticks,.json" /></label
+        ><button id="trace">Export Perfetto</button>
+      </div>
+    </header>
+    <div id="notice" role="status"></div>
+    <div class="layout">
+      <section style="min-width: 0">
+        <div class="metrics">
+          <div><small>Tick time · ms</small><b id="duration">—</b></div>
+          <div><small>p99 · ms</small><b id="p99">—</b></div>
+          <div><small>Peak · ms</small><b id="peak">—</b></div>
+          <div><small>Bullets</small><b id="bullets">—</b></div>
+          <div><small>Queue depth</small><b id="depth">—</b></div>
+        </div>
+        <article>
+          <div class="title">
+            <h2>Tick history</h2>
+            <small id="span"></small>
+            <div class="bar push">
+              <span class="dot" style="background: #56e0bb"></span><small>Tick ms</small>
+              <select id="metric" aria-label="Overlay counter" style="color: #c3a5ff">
+                <option>Bullets</option></select
+              ><select id="window" aria-label="History length">
+                <option value="300">300 ticks</option>
+                <option value="900">900 ticks</option>
+                <option value="1800">1,800 ticks</option>
+              </select>
+            </div>
+          </div>
+          <canvas id="overview"></canvas>
+          <footer class="row">
+            Select a tick to inspect · overlay auto-scaled <span id="drops" class="push"></span>
+          </footer>
+        </article>
+        <article>
+          <div class="title">
+            <h2>Thread timeline</h2>
+            <span id="tick" class="num"></span>
+            <div class="bar push">
+              <button id="prev" aria-label="Previous tick">‹</button
+              ><button id="next" aria-label="Next tick">›</button><button id="fit">Fit</button
+              ><button id="zoom">Zoom +</button>
+            </div>
+          </div>
+          <canvas id="flame"></canvas>
+          <footer class="row">
+            Wheel to zoom · drag to pan · double-click a scope to isolate it
+            <span id="scale" class="push num"></span>
+          </footer>
+        </article>
+        <article>
+          <div class="title">
+            <h2>Scope breakdown</h2>
+            <small id="summary">Selected tick</small><button class="push" id="compare">Pin baseline</button>
+          </div>
+          <div class="table">
+            <table>
+              <thead>
+                <tr>
+                  <th>Thread / scope</th>
+                  <th>Calls</th>
+                  <th>Total ms</th>
+                  <th>Self ms</th>
+                  <th>Max ms</th>
+                  <th>Δ ms</th>
+                </tr>
+              </thead>
+              <tbody id="rows"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+      <aside>
+        <fieldset id="capture">
+          <h3>Instrumentation</h3>
+          <select id="mode" aria-label="Recording mode">
+            <option value="0">Off</option>
+            <option value="1">Statistics</option>
+            <option value="2" selected>Detailed scopes</option>
+          </select>
+          <div id="filters"></div>
+        </fieldset>
+        <div class="block">
+          <h3>Capture trigger</h3>
+          <label
+            ><input type="checkbox" id="arm" /> Freeze on tick &gt;
+            <input type="number" aria-label="Trigger ms" min="1" max="5000" id="threshold" value="20" />
+            ms</label
+          >
+        </div>
+        <fieldset id="work">
+          <h3>Synthetic workload</h3>
+          <div id="sliders"></div>
+          <button id="burst">Trigger cascade</button><button id="spike">Inject 23 ms spike</button>
+        </fieldset>
+        <div class="block">
+          <h3>Tick counters</h3>
+          <div id="counters"></div>
+        </div>
+        <div class="block">
+          <h3>Recent markers</h3>
+          <div id="events">No markers yet</div>
+        </div>
+      </aside>
+    </div>
+  </main>
+  <div hidden id="tip"></div>
+  <script>
+    "use strict";
+    const $ = (id) => document.getElementById(id),
+      colors = ["#66dbbb", "#7ab4fc", "#b19af5", "#e6ac67", "#ef839c", "#87c6ce"];
+    const groups = ["Main", "Physics", "AI", "Network", "Queues", "Memory"];
+    const controls = [
+      ["players", "Players", 1, 2000, 8],
+      ["rate", "Fire rate", 0, 200, 60],
+      ["workers", "Physics workers", 1, 3, 3],
+      ["pressure", "Lock hold · µs", 0, 2000, 0],
+      ["allocs", "Allocations / tick", 0, 512, 0],
+      ["budget", "Queue budget", 1, 128, 32],
+    ];
+    let historyFrames = [],
+      snapshot = null,
+      selected = 0,
+      session = 0,
+      cursor = 0,
+      online = false,
+      info = {},
+      offline = false,
+      skipped = 0;
+    let left = 0,
+      width = 0,
+      boxes = [],
+      base = null,
+      drag = null,
+      pending = new Map();
+    const cap = 1800;
+    const data = () => snapshot || historyFrames;
+    const index = () => (snapshot ? selected : historyFrames.length - 1);
+    const frame = () => data()[index()];
+    const fmt = (n) => (n / 1000).toFixed(3);
+    const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+    function node(tag, text) {
+      const x = document.createElement(tag);
+      x.textContent = text;
+      return x;
+    }
+    function alertUser(t) {
+      $("notice").textContent = t;
+    }
+    async function command(key, v) {
+      if (!online || offline) return;
+      pending.set(key, Date.now() + 450);
+      try {
+        let res = await fetch("/control/" + key + "/" + v, { method: "POST" });
+        if (!res.ok) throw Error();
+      } catch {
+        alertUser("Control was not delivered. Check the source connection.");
+      }
+    }
+    $("mode").onchange = () => command("mode", $("mode").value);
+    groups.forEach((g, i) => {
+      const l = node("label", ""),
+        box = node("input", "");
+      box.type = "checkbox";
+      box.checked = true;
+      box.id = "group" + i;
+      box.style.accentColor = colors[i];
+      box.onchange = () =>
+        command(
+          "mask",
+          groups.reduce((sum, _, j) => sum + ($("group" + j).checked ? 1 << j : 0), 0),
+        );
+      l.append(box, " " + g);
+      $("filters").append(l);
+    });
+    for (const [id, label, min, max, value] of controls) {
+      const l = node("label", label),
+        v = node("output", value),
+        s = node("input", "");
+      v.style.float = "right";
+      v.id = id + "V";
+      l.htmlFor = id;
+      l.append(v);
+      Object.assign(s, { type: "range", id, min, max, value });
+      s.oninput = () => {
+        v.value = s.value;
+        pending.set(id, Date.now() + 5000);
+      };
+      s.onchange = () => command(id, s.value);
+      $("sliders").append(l, s);
+    }
+    for (let id of ["burst", "spike"]) $(id).onclick = () => command(id, 1);
+    function status() {
+      let a = info.status;
+      $("connection").textContent = offline
+        ? "Capture"
+        : !online
+          ? "Disconnected"
+          : snapshot
+            ? "Paused"
+            : a?.mode === 0
+              ? "Recording off"
+              : "● Live";
+      $("connection").title = a ? "Source tick " + a.tick : "";
+      $("connection").className = online && !offline && !snapshot && a?.mode ? "live" : "";
+      $("freeze").textContent = snapshot ? "Resume live" : "Pause view";
+      $("capture").disabled = $("work").disabled = offline || !online;
+      $("arm").disabled = offline || !!snapshot;
+      $("save").disabled = $("trace").disabled = !data().length;
+      if (!a || offline) return;
+      const ready = (k) => !(pending.get(k) > Date.now());
+      if (ready("mode")) $("mode").value = a.mode;
+      if (ready("mask")) groups.forEach((g, i) => ($("group" + i).checked = !!(a.mask & (1 << i))));
+      for (const [id] of controls)
+        if (ready(id) && a[id] != null) {
+          $(id).value = a[id];
+          $(id + "V").value = a[id];
+        }
+    }
+    function pause(i = index()) {
+      if (!data().length) return;
+      if (!snapshot) snapshot = historyFrames.slice();
+      selected = clamp(i, 0, snapshot.length - 1);
+      width = left = 0;
+      draw();
+    }
+    $("freeze").onclick = () => {
+      if (!snapshot) return pause();
+      offline = false;
+      snapshot = null;
+      width = left = 0;
+      alertUser("");
+      draw();
+    };
+    $("prev").onclick = () => pause(index() - 1);
+    $("next").onclick = () => pause(index() + 1);
+    function counters(f) {
+      if (!f.values) {
+        f.values = Object.create(null);
+        for (const [, es] of f.lanes) for (const e of es) if (e[0] === 1) f.values[e[1]] = e[6];
+      }
+      return f.values;
+    }
+    function canvas(id, height) {
+      const el = $(id),
+        w = el.clientWidth,
+        d = Math.min(devicePixelRatio, 2);
+      if (el.width !== Math.round(w * d) || el.height !== Math.round(height * d)) {
+        el.width = Math.round(w * d);
+        el.height = Math.round(height * d);
+        el.style.height = height + "px";
+      }
+      const ctx = el.getContext("2d");
+      ctx.setTransform(d, 0, 0, d, 0, 0);
+      ctx.clearRect(0, 0, w, height);
+      ctx.font = "11px Consolas,monospace";
+      return [ctx, w];
+    }
+    let viewStart = 0,
+      viewEnd = 0;
+    function historyPlot() {
+      const frames = data(),
+        n = +$("window").value,
+        at = index();
+      viewEnd = Math.min(frames.length, at + Math.ceil(n * 0.5));
+      viewStart = Math.max(0, viewEnd - n);
+      viewEnd = Math.min(frames.length, viewStart + n);
+      const subset = frames.slice(viewStart, viewEnd),
+        times = subset.map((f) => f.us).sort((a, b) => a - b);
+      const peak = times.at(-1) || 0;
+      $("peak").textContent = fmt(peak);
+      $("p99").textContent = fmt(times[Math.ceil(times.length * 0.99) - 1] || 0);
+      $("span").textContent = subset.length + " ticks";
+      const [c, w] = canvas("overview", 122),
+        x = (i) => 45 + (i * (w - 65)) / Math.max(1, subset.length - 1),
+        max = Math.max(5000, Math.ceil(peak / 5000) * 5000);
+      const y = (v) => 106 - (92 * v) / max;
+      for (let i = 0; i <= 4; i++) {
+        const v = (max * i) / 4;
+        c.fillStyle = "#8495ac";
+        c.fillText((v / 1000).toFixed(1), 7, y(v) + 3);
+        c.fillStyle = "#293140";
+        c.fillRect(42, y(v), w - 60, 1);
+      }
+      const metric = $("metric").value,
+        vals = subset.map((f) => counters(f)[metric] || 0),
+        hi = Math.max(...vals, 1);
+      function plot(values, color, fill) {
+        c.beginPath();
+        values.forEach((v, i) => c.lineTo(x(i), y(v)));
+        c.lineWidth = 1.6;
+        c.strokeStyle = color;
+        c.stroke();
+        if (fill) {
+          c.lineTo(x(values.length - 1), 106);
+          c.lineTo(45, 106);
+          c.fillStyle = color + "18";
+          c.fill();
+        }
+      }
+      plot(
+        subset.map((f) => f.us),
+        "#56e0bb",
+        true,
+      );
+      plot(
+        vals.map((v) => (v / hi) * max * 0.83),
+        "#bb99ff",
+        false,
+      );
+      c.fillStyle = "#f3f6fc";
+      c.fillRect(x(at - viewStart) - 1, 8, 2, 104);
+      for (let i = 0; i < subset.length; i++)
+        if (subset[i].us > 16667) {
+          c.fillStyle = "#ffb366";
+          c.fillRect(x(i) - 1, 3, 3, 5);
+        }
+    }
+    function historyIndex(e) {
+      return clamp(
+        viewStart +
+          Math.round(
+            ((e.offsetX - 45) / Math.max(1, $("overview").clientWidth - 65)) * (viewEnd - viewStart - 1),
+          ),
+        viewStart,
+        viewEnd - 1,
+      );
+    }
+    function tip(e, t) {
+      const b = $("tip");
+      b.hidden = !t;
+      if (!t) return;
+      b.textContent = t;
+      b.style.left = Math.max(0, Math.min(innerWidth - b.offsetWidth - 8, e.clientX + 12)) + "px";
+      b.style.top = Math.max(0, Math.min(innerHeight - b.offsetHeight - 8, e.clientY + 12)) + "px";
+    }
+    $("overview").onpointermove = (e) => {
+      const f = data()[historyIndex(e)],
+        m = $("metric").value;
+      if (f) tip(e, "Tick " + f.tick + " · " + fmt(f.us) + " ms\n" + m + "  " + (counters(f)[m] ?? "—"));
+    };
+    $("overview").onclick = (e) => pause(historyIndex(e));
+    $("overview").onpointerleave = $("flame").onpointerleave = (e) => tip(e, "");
+    $("metric").onchange = $("window").onchange = () => draw();
+    const laneW = 107;
+    function color(e) {
+      return colors[Math.log2(e[5]) | 0] || colors[0];
+    }
+    function flame() {
+      const f = frame();
+      boxes = [];
+      if (!f) return;
+      const lanes = f.lanes.map(([name, events]) => ({
+        name,
+        events,
+        h: Math.max(1, ...events.map((e) => (e[0] === 0 ? e[4] + 1 : 0))) * 19 + 12,
+      }));
+      const h = Math.max(164, 32 + lanes.reduce((t, l) => t + l.h, 0)),
+        [c, w] = canvas("flame", h);
+      const span = width || Math.max(1, f.us * 1.03);
+      const scale = (w - laneW - 12) / span,
+        X = (t) => laneW + (t - left) * scale;
+      $("scale").textContent = fmt(span) + " ms visible";
+      c.fillStyle = "#10151e";
+      c.fillRect(0, 0, w, 27);
+      const ticks = Math.max(2, Math.floor((w - laneW) / 85));
+      for (let i = 0; i < ticks; i++) {
+        const t = left + (span * i) / ticks;
+        c.fillStyle = "#8b9cb1";
+        c.fillText(fmt(t) + " ms", X(t) + 3, 17);
+        c.fillStyle = "#2b3442";
+        c.fillRect(X(t), 27, 1, h);
+      }
+      let y = 28;
+      for (let lane of lanes) {
+        c.fillStyle = "#293140";
+        c.fillRect(0, y, w, 1);
+        c.fillStyle = "#cbd5e4";
+        c.fillText(lane.name.slice(0, 14), 12, y + 19);
+        for (const e of lane.events) {
+          if (e[0] === 1) continue;
+          const marker = e[0] === 2,
+            x = Math.max(laneW, X(e[2])),
+            r = Math.min(w, X(e[2] + e[3]));
+          if (r < laneW || x > w) continue;
+          const top = y + 6 + (marker ? 0 : e[4] * 19),
+            len = marker ? 3 : Math.max(1, r - x - 1);
+          c.fillStyle = marker ? "#ffe5a8" : color(e);
+          c.globalAlpha = e[4] % 2 ? 0.77 : 1;
+          c.fillRect(x, top, len, 17);
+          c.globalAlpha = 1;
+          if (len > 24) {
+            c.fillStyle = "#0b1420";
+            c.fillText(e[1].slice(0, Math.floor((len - 7) / 6.7)), x + 4, top + 12);
+          }
+          boxes.push({ x, top, len, e, lane: lane.name });
+        }
+        y += lane.h;
+      }
+      if (!f.mode || f.mode === 1 || !boxes.length) {
+        c.fillStyle = "#a1afc4";
+        c.fillText("No timed scopes in this tick", laneW + 8, h - 24);
+      }
+    }
+    function hit(e) {
+      return boxes.findLast(
+        (b) => b.x <= e.offsetX && b.x + b.len >= e.offsetX && b.top <= e.offsetY && b.top + 17 >= e.offsetY,
+      );
+    }
+    function zoom(ratio, anchor = 0.5) {
+      if (!frame()) return;
+      if (!snapshot) pause();
+      const full = Math.max(1, frame().us * 1.03),
+        old = width || full;
+      width = clamp(old * ratio, Math.min(10, full), full);
+      left = clamp(left + (old - width) * anchor, 0, full - width);
+      flame();
+    }
+    $("zoom").onclick = () => zoom(0.5);
+    $("fit").onclick = () => {
+      left = width = 0;
+      flame();
+    };
+    $("flame").onwheel = (e) => {
+      e.preventDefault();
+      zoom(
+        e.deltaY < 0 ? 0.72 : 1.35,
+        clamp((e.offsetX - laneW) / ($("flame").clientWidth - laneW - 12), 0, 1),
+      );
+    };
+    $("flame").onpointerdown = (e) => {
+      if (!frame()) return;
+      if (!snapshot) pause();
+      drag = { x: e.offsetX, start: left };
+      $("flame").setPointerCapture(e.pointerId);
+    };
+    $("flame").onlostpointercapture = () => (drag = null);
+    $("flame").onpointermove = (e) => {
+      if (drag && width) {
+        left = clamp(
+          drag.start + ((drag.x - e.offsetX) * width) / ($("flame").clientWidth - laneW - 12),
+          0,
+          Math.max(0, frame().us * 1.03 - width),
+        );
+        flame();
+        return;
+      }
+      const b = hit(e);
+      tip(
+        e,
+        b
+          ? b.lane +
+              " / " +
+              b.e[1] +
+              "\n" +
+              (b.e[0] === 2 ? "Value " + b.e[6] : fmt(b.e[3]) + " ms  ·  Start " + fmt(b.e[2]) + " ms")
+          : "",
+      );
+    };
+    $("flame").ondblclick = (e) => {
+      const b = hit(e);
+      if (b) {
+        left = b.e[2];
+        width = Math.max(10, b.e[3] * 1.04);
+        flame();
+      }
+    };
+    function aggregate(f) {
+      const map = new Map();
+      for (const [thread, events] of f.lanes) {
+        const stack = [];
+        for (const e of events) {
+          if (e[0] !== 0) continue;
+          const d = e[4];
+          stack.length = d;
+          const parent = d ? stack[d - 1] : null;
+          const key = JSON.stringify([thread, ...stack.map((x) => x.name), e[1]]);
+          if (!map.has(key))
+            map.set(key, { name: e[1], thread, d, color: color(e), calls: 0, total: 0, self: 0, max: 0 });
+          const a = map.get(key);
+          a.calls++;
+          a.total += e[3];
+          a.self += e[3];
+          a.max = Math.max(a.max, e[3]);
+          if (parent) parent.self -= e[3];
+          stack.push(a);
+        }
+      }
+      return map;
+    }
+    let lastMarkers = 0;
+    function table(f) {
+      const frag = document.createDocumentFragment();
+      $("summary").textContent = "Tick #" + f.tick + " · elapsed time";
+      for (const [key, a] of aggregate(f)) {
+        const row = node("tr", ""),
+          name = node("td", (a.d ? "└ " : a.thread + "  /  ") + a.name);
+        name.style.paddingLeft = 15 + a.d * 20 + "px";
+        name.style.color = a.color;
+        const prior = base?.get(key);
+        row.append(
+          name,
+          ...[
+            a.calls,
+            fmt(a.total),
+            fmt(Math.max(0, a.self)),
+            fmt(a.max),
+            prior ? fmt(a.total - prior.total) : "—",
+          ].map((x) => node("td", x)),
+        );
+        frag.append(row);
+      }
+      $("rows").replaceChildren(frag);
+      const values = counters(f),
+        cs = $("counters");
+      cs.replaceChildren();
+      for (const [k, v] of Object.entries(values)) {
+        cs.append(node("span", k), node("b", v.toLocaleString()));
+        if (!Array.from($("metric").options).some((o) => o.value === k)) $("metric").append(node("option", k));
+      }
+      if (!snapshot && performance.now() - lastMarkers < 250) return;
+      lastMarkers = performance.now();
+      const markers = [];
+      for (let i = index(); i >= Math.max(0, index() - 300) && markers.length < 16; --i) {
+        const item = data()[i];
+        for (const [, events] of item.lanes)
+          for (const e of events)
+            if (e[0] === 2) {
+              const button = node("button", "#" + item.tick + " · " + e[1] + " " + e[6]);
+              button.onclick = () => {
+                const n = data().indexOf(item);
+                if (n >= 0) pause(n);
+              };
+              markers.push(button);
+            }
+      }
+      $("events").replaceChildren(...(markers.length ? markers : ["No markers yet"]));
+    }
+    $("compare").onclick = () => {
+      if (!frame()) return;
+      base = base ? null : aggregate(frame());
+      $("compare").textContent = base ? "Unpin #" + frame().tick : "Pin baseline";
+      draw();
+    };
+    function draw() {
+      status();
+      const f = frame();
+      if (!f) return;
+      $("tick").textContent = "#" + f.tick;
+      $("duration").textContent = fmt(f.us);
+      $("duration").style.color = f.us > 16667 ? "var(--amber)" : "";
+      $("bullets").textContent = counters(f).Bullets ?? "—";
+      $("depth").textContent = counters(f)["Queue depth"] ?? "—";
+      $("drops").textContent =
+        "Dropped frames " + (info.lost || 0) + " · Viewer gaps " + skipped + " · Tick overflow " + f.overflow;
+      historyPlot();
+      flame();
+      table(f);
+    }
+    window.onresize = () => draw();
+    function download(o, ext) {
+      const a = node("a", ""),
+        url = URL.createObjectURL(new Blob([JSON.stringify(o)], { type: "application/json" }));
+      a.href = url;
+      a.download = "TickScope-" + frame().tick + ext;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+    $("save").onclick = () =>
+      download(
+        { version: 1, selected: index(), frames: data().map(({ values, ...rest }) => rest), info, skipped },
+        ".ticks",
+      );
+    $("trace").onclick = () => {
+      const events = [],
+        threads = new Map();
+      for (const f of data()) {
+        const pid = 1;
+        for (const [name, es] of f.lanes) {
+          if (!threads.has(name)) {
+            threads.set(name, threads.size + 1);
+            events.push({ pid, tid: threads.size, ph: "M", name: "thread_name", args: { name } });
+          }
+          const tid = threads.get(name);
+          for (const [kind, label, t, d, , cat, v] of es) {
+            let e = { pid, tid, ts: f.start + t, name: label, cat: "TickScope" };
+            if (kind === 0) Object.assign(e, { ph: "X", dur: d, args: { tick: f.tick, category: cat } });
+            if (kind === 1) Object.assign(e, { ph: "C", args: { value: v } });
+            if (kind === 2) Object.assign(e, { ph: "i", s: "t", args: { value: v, tick: f.tick } });
+            events.push(e);
+          }
+        }
+        events.push({ pid, tid: 0, ts: f.start, ph: "X", name: "Tick", dur: f.us, args: { tick: f.tick } });
+      }
+      download({ traceEvents: events }, ".trace.json");
+    };
+    $("load").onchange = async (e) => {
+      try {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (file.size > 128 * 1024 * 1024) throw Error();
+        const o = JSON.parse(await file.text());
+        if (o.version !== 1 || !Array.isArray(o.frames) || !o.frames.length || o.frames.length > cap)
+          throw Error();
+        for (const f of o.frames) {
+          if (
+            !Number.isFinite(f.us) ||
+            !Number.isFinite(f.tick) ||
+            !Number.isFinite(f.start) ||
+            !Array.isArray(f.lanes) ||
+            f.lanes.length > 16
+          )
+            throw Error();
+          delete f.values;
+          for (const [n, es] of f.lanes) {
+            if (typeof n !== "string" || !Array.isArray(es) || es.length > 512) throw Error();
+            let depth = 0;
+            for (const ev of es) {
+              if (
+                !Array.isArray(ev) ||
+                ev.length !== 7 ||
+                typeof ev[1] !== "string" ||
+                !ev.every((v, i) => i === 1 || Number.isFinite(v)) ||
+                !Number.isInteger(ev[4]) ||
+                ev[4] < 0 ||
+                ev[4] > depth ||
+                ev[4] > 128
+              )
+                throw Error();
+              if (ev[0] === 0) depth = ev[4] + 1;
+            }
+          }
+        }
+        snapshot = o.frames;
+        offline = true;
+        info = o.info || {};
+        skipped = o.skipped || 0;
+        session = -1;
+        pause(Number.isInteger(o.selected) ? o.selected : 0);
+        alertUser("Saved capture · " + file.name);
+      } catch {
+        alertUser("Cannot open capture. Select a TickScope .ticks file.");
+      } finally {
+        e.target.value = "";
+      }
+    };
+    let failed = false;
+    async function poll() {
+      let delay = 16;
+      try {
+        if (offline) return;
+        const r = await fetch("/frames/" + session + "/" + cursor, { signal: AbortSignal.timeout(2000) });
+        const batch = await r.json();
+        if (offline) return;
+        if (session !== batch.session) {
+          historyFrames = [];
+          skipped = 0;
+          session = batch.session;
+        }
+        if (failed) {
+          alertUser("");
+          failed = false;
+        }
+        online = !!batch.online;
+        cursor = batch.cursor;
+        info = batch.info;
+        skipped += batch.skipped;
+        if (batch.more) delay = 1;
+        for (const f of batch.frames) {
+          historyFrames.push(f);
+          if (!snapshot && $("arm").checked && f.us > +$("threshold").value * 1000) {
+            $("arm").checked = false;
+            snapshot = historyFrames.slice(-cap);
+            selected = snapshot.length - 1;
+            left = width = 0;
+            alertUser("Triggered at tick " + f.tick + " · " + fmt(f.us) + " ms");
+            draw();
+          }
+        }
+        if (historyFrames.length > cap) historyFrames.splice(0, historyFrames.length - cap);
+        if (!snapshot && batch.frames.length) requestAnimationFrame(() => draw());
+        else status();
+      } catch {
+        failed = true;
+        online = false;
+        status();
+        alertUser("Viewer unreachable · retrying");
+        delay = 600;
+      } finally {
+        setTimeout(poll, delay);
+      }
+    }
+    status();
+    poll();
+  </script>
+</html>
