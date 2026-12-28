@@ -1,4 +1,10 @@
 BasedOnStyle: Microsoft
-ColumnLimit: 112
 IndentWidth: 4
 AllowShortFunctionsOnASingleLine: Empty
+SeparateDefinitionBlocks: Always
+PointerAlignment: Left
+DerivePointerAlignment: false
+ColumnLimit: 120
+NamespaceIndentation: None
+AccessModifierOffset: -4
+SortIncludes: Never

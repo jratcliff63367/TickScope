@@ -1,9 +1,23 @@
-#include "TickScope.h"
+/** @file
+ * @brief Recorder microbenchmark excluding transport.
+ */
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <tickscope/TickScope.h>
 using namespace tickscope;
-template <class F> void measure(const char *what, Mode mode, unsigned mask, F func)
+
+/**
+ * @brief Measure a warmed loop and print its median time.
+ *
+ * @tparam F Instrumentation callable.
+ * @param what Display label.
+ * @param mode Recording policy.
+ * @param mask Scope selection.
+ * @param func Operation invoked once per iteration.
+ */
+template <class F> void measure(const char* what, Mode mode, unsigned mask, F func)
 {
     double runs[11]{};
     using Clock = std::chrono::steady_clock;
@@ -29,13 +43,19 @@ template <class F> void measure(const char *what, Mode mode, unsigned mask, F fu
     std::sort(runs, runs + 11);
     std::printf("%-20s %.2f ns/op median\n", what, runs[5]);
 }
+
+/**
+ * @brief Measure the empty loop, filtered and active paths.
+ *
+ * @return Zero after printing the median costs.
+ */
 int main()
 {
     TS_THREAD(0, "Bench");
     auto scope = []() { TS_SCOPE(1, "Test"); };
-    measure("empty loop", Mode::Off, 0, []() {});
-    measure("runtime off", Mode::Off, 1, scope);
-    measure("category off", Mode::Detail, 2, scope);
-    measure("scope pair", Mode::Detail, 1, scope);
-    measure("counter", Mode::Statistics, 0, []() { TS_COUNTER("Test", 1); });
+    measure("empty loop", Mode::eOff, 0, []() {});
+    measure("runtime off", Mode::eOff, 1, scope);
+    measure("category off", Mode::eDetail, 2, scope);
+    measure("scope pair", Mode::eDetail, 1, scope);
+    measure("counter", Mode::eStatistics, 0, []() { TS_COUNTER("Test", 1); });
 }

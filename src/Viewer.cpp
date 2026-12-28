@@ -1,3 +1,7 @@
+/** @file
+ * @brief Local HTTP bridge with bounded history and one reconnecting reader.
+ */
+
 #include "Local.h"
 #include "Page.h"
 #include <algorithm>
@@ -9,17 +13,28 @@
 #include <mutex>
 #include <thread>
 using namespace std;
+
 namespace
 {
-volatile sig_atomic_t stopping = 0;
+volatile sig_atomic_t g_stopping = 0; ///< Signal handler requests orderly loop shutdown.
+
+/// Shared state between the socket reader and the HTTP thread.
 struct Hub
 {
-    mutex lock;
-    deque<string> history, commands;
-    size_t bytes = 0;
-    int session = 0, sequence = 0;
-    string status = "{}";
-    bool online = false;
+    mutex lock;             ///< Protects the two queues and the complete status snapshot.
+    deque<string> history;  ///< Oldest-first frame JSON for the current source connection.
+    deque<string> commands; ///< Bounded queue of browser controls awaiting delivery.
+    size_t bytes = 0;       ///< Sum of frame payload bytes currently retained.
+    int session = 0;        ///< Connection generation used to invalidate browser cursors.
+    int sequence = 0;       ///< Next frame index within this connection.
+    string status = "{}";   ///< Latest collector status envelope.
+    bool online = false;    ///< Set after the first status and cleared on disconnect.
+
+    /**
+     * @brief Store a status or append a frame and evict old history.
+     *
+     * @param msg Complete JSON record without the delimiter.
+     */
     void save(string msg)
     {
         lock_guard<mutex> guard(lock);
@@ -40,6 +55,12 @@ struct Hub
             history.pop_front();
         }
     }
+
+    /**
+     * @brief Start a new session and exchange buffered commands and observations.
+     *
+     * @param fd Borrowed socket closed by the connection loop.
+     */
     void consume(int fd)
     {
         local::configure(fd);
@@ -53,14 +74,14 @@ struct Hub
             bytes = 0;
         }
         string in, line;
-        while (!stopping)
+        while (!g_stopping)
         {
             deque<string> pending;
             {
                 lock_guard<mutex> guard(lock);
                 commands.swap(pending);
             }
-            for (auto &s : pending)
+            for (auto& s : pending)
                 if (!local::sendAll(fd, s + "\n"))
                     return;
             if (!local::ready(fd, 25))
@@ -71,16 +92,22 @@ struct Hub
                 save(move(line));
         }
     }
+
+    /**
+     * @brief Reconnect until shutdown, discarding old controls across sessions.
+     *
+     * @param port Local recorder port.
+     */
     void run(int port)
     {
         auto address = local::addr(port);
-        while (!stopping)
+        while (!g_stopping)
         {
             int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
             if (fd >= 0)
             {
                 local::configure(fd);
-                if (connect(fd, (sockaddr *)&address, sizeof(address)) == 0)
+                if (connect(fd, (sockaddr*)&address, sizeof(address)) == 0)
                     consume(fd);
                 close(fd);
             }
@@ -91,6 +118,14 @@ struct Hub
             this_thread::sleep_for(chrono::milliseconds(400));
         }
     }
+
+    /**
+     * @brief Read up to 120 retained frames under one lock.
+     *
+     * @param id Last session observed by this browser.
+     * @param cursor First frame requested in that session.
+     * @return JSON with the next cursor and number of evicted frames skipped.
+     */
     string batch(int id, int cursor)
     {
         lock_guard<mutex> guard(lock);
@@ -110,7 +145,16 @@ struct Hub
                ",\"more\":" + to_string(end < sequence) + ",\"info\":" + status + ",\"frames\":[" + body + "]}";
     }
 };
-void handle(Hub &hub, int fd, int port, int source)
+
+/**
+ * @brief Respond to one browser request and limit control posts to the viewer origin.
+ *
+ * @param hub Shared collector bridge.
+ * @param fd Borrowed browser socket.
+ * @param port Viewer HTTP port.
+ * @param source Recorder TCP port displayed on the page.
+ */
+void handle(Hub& hub, int fd, int port, int source)
 {
     local::configure(fd);
     string input;
@@ -135,7 +179,7 @@ void handle(Hub &hub, int fd, int port, int source)
     int session = 0, cursor = 0;
     if (method == "GET" && path == "/")
     {
-        body = Page;
+        body = kPage;
         type = "text/html; charset=utf-8";
         auto pos = body.find("SOURCE_PORT");
         if (pos != string::npos)
@@ -171,7 +215,14 @@ void handle(Hub &hub, int fd, int port, int source)
                            type + "\r\nContent-Length: " + to_string(body.size()) + "\r\n\r\n" + body);
 }
 } // namespace
-int main(int argc, char **argv)
+/**
+ * @brief Run the embedded browser viewer and its reconnecting collector thread.
+ *
+ * @param argc Number of arguments including the program.
+ * @param argv Option and value pairs for source and HTTP ports.
+ * @return Zero on shutdown, nonzero on setup failure.
+ */
+int main(int argc, char** argv)
 try
 {
     int source = 9140, port = 9141;
@@ -190,13 +241,13 @@ try
     local::addr(source);
     if (port == source)
         throw invalid_argument("Use two different ports");
-    signal(SIGINT, [](int) { stopping = 1; });
-    signal(SIGTERM, [](int) { stopping = 1; });
+    signal(SIGINT, [](int) { g_stopping = 1; });
+    signal(SIGTERM, [](int) { g_stopping = 1; });
     int listener = local::listenOn(port);
     fprintf(stderr, "TickScope • http://localhost:%d • source localhost:%d\n", port, source);
     Hub hub;
     thread receiver(&Hub::run, &hub, source);
-    while (!stopping)
+    while (!g_stopping)
     {
         if (!local::ready(listener, 100))
             continue;
@@ -211,7 +262,7 @@ try
     receiver.join();
     return 0;
 }
-catch (const exception &e)
+catch (const exception& e)
 {
     fprintf(stderr, "%s\n", e.what());
     return 1;

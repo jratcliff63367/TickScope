@@ -1,0 +1,6 @@
+@PACKAGE_INIT@
+if(@TICKSCOPE_HAS_STREAM@)
+    include(CMakeFindDependencyMacro)
+    find_dependency(Threads)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/TickScopeTargets.cmake")
