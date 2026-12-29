@@ -1,6 +1,10 @@
-#include "TickScope.h"
+/** @file
+ * @brief Multithreaded synthetic workload for comparing profiled and baseline builds.
+ */
+
+#include <tickscope/TickScope.h>
 #if TICKSCOPE_ENABLED
-#include "TickStream.h"
+#include <tickscope/TickStream.h>
 #endif
 #include <algorithm>
 #include <array>
@@ -18,27 +22,37 @@
 #include <vector>
 using namespace std;
 using namespace std::chrono;
+
 namespace
 {
-enum Category : unsigned
-{
-    Main = 1,
-    Physics = 2,
-    Planning = 4,
-    Network = 8,
-    Queue = 16,
-    Memory = 32
-};
-constexpr int Period = 16667;
-volatile sig_atomic_t stopping = 0;
-thread_local volatile unsigned sink = 0;
+constexpr unsigned kMain = 1;              ///< Coordinator and lock timing bit.
+constexpr unsigned kPhysics = 2;           ///< Synthetic collision workload bit.
+constexpr unsigned kPlanning = 4;          ///< Synthetic decision workload bit.
+constexpr unsigned kNetwork = 8;           ///< Synthetic serialization workload bit.
+constexpr unsigned kQueue = 16;            ///< Deferred work timing bit.
+constexpr unsigned kMemory = 32;           ///< Allocation timing bit.
+constexpr int kPeriod = 16667;             ///< Target microseconds between synthetic ticks.
+volatile sig_atomic_t g_stopping = 0;      ///< Signal-safe request to exit between ticks.
+thread_local volatile unsigned g_sink = 0; ///< Observable per-thread result prevents arithmetic removal.
+
 // Burn actual thread CPU time, regardless of preemption. No game calculations.
+/**
+ * @brief Read this thread’s CPU clock.
+ *
+ * @return Consumed CPU nanoseconds, excluding descheduling.
+ */
 int64_t cpuNs()
 {
     timespec t{};
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
     return t.tv_sec * 1000000000LL + t.tv_nsec;
 }
+
+/**
+ * @brief Spend a bounded amount of thread CPU on arithmetic.
+ *
+ * @param us Target microseconds. Zero skips the loop.
+ */
 void burn(int us)
 {
     if (!us)
@@ -50,17 +64,32 @@ void burn(int us)
         for (int i = 0; i < 1024; i++)
             x = x * 1664525u + 1013904223u;
     } while (cpuNs() < end);
-    sink = x;
+    g_sink = x;
 }
+/// Atomic settings shared by the simulation and the collector.
 struct Controls
 #if TICKSCOPE_ENABLED
     : tickscope::Transport
 #endif
 {
-    atomic<int> mode{2}, mask{63}, players{8}, rate{60}, workers{3}, pressure{0}, allocs{0}, budget{32};
-    atomic<bool> spike{false}, burst{false};
-    atomic<uint64_t> tick{0};
-    void command(const string &s)
+    atomic<int> mode{2};       ///< Requested capture level applied at the next boundary.
+    atomic<int> mask{63};      ///< Six selectable scope bits. Counters ignore this mask.
+    atomic<int> players{8};    ///< Synthetic participant count used to scale CPU demand.
+    atomic<int> rate{60};      ///< Per-player input to the projectile cost formula.
+    atomic<int> workers{3};    ///< Number of active synthetic physics lanes, from one to three.
+    atomic<int> pressure{0};   ///< Microseconds of CPU time spent holding the contention lock.
+    atomic<int> allocs{0};     ///< Requested 4 KiB allocation cycles per tick.
+    atomic<int> budget{32};    ///< Maximum deferred events processed in one tick.
+    atomic<bool> spike{false}; ///< One-shot request for 23 ms of extra CPU work.
+    atomic<bool> burst{false}; ///< One-shot request for a synthetic cascade.
+    atomic<uint64_t> tick{0};  ///< Most recent tick started by the coordinator.
+
+    /**
+     * @brief Validate and clamp a name and integer pair.
+     *
+     * @param s Control line. Ignore malformed commands.
+     */
+    void command(const string& s)
     {
         istringstream input(s);
         string key, extra;
@@ -88,6 +117,12 @@ struct Controls
         if (key == "burst")
             burst = true;
     }
+
+    /**
+     * @brief Sample controls independently for the viewer.
+     *
+     * @return JSON status. Individual fields can span a tick boundary.
+     */
     string status() const
     {
         ostringstream s;
@@ -97,148 +132,192 @@ struct Controls
         return s.str();
     }
 };
+
+/// Immutable inputs shared by all workers for one dispatch.
 struct Job
 {
-    int players, bullets, workers, pressure;
+    int players;  ///< Simulated population captured at dispatch.
+    int bullets;  ///< Synthetic projectile count for this tick.
+    int workers;  ///< Active physics lanes sharing the burn budget.
+    int pressure; ///< Critical section burn time in microseconds.
 };
+
+/// Persistent workers synchronized once per coordinator frame.
 class Pool
 {
-    mutex lock, contention;
-    condition_variable wake, finished;
-    unsigned generation = 0;
-    int remaining = 0;
-    bool stop = false;
-    Job job{};
-    vector<thread> threads;
-    void worker(int id)
+public:
+    /// Start five workers that wait for the first dispatch.
+    Pool()
     {
-        static const char *names[] = {"Physics 1", "Physics 2", "Physics 3", "AI", "Network"};
+        for (int i = 0; i < 5; ++i)
+            m_threads.emplace_back(&Pool::_worker, this, i);
+    }
+
+    /**
+     * @brief Publish the next job after waiting for the previous generation.
+     *
+     * @param j Inputs copied under the dispatch mutex.
+     */
+    void launch(Job j)
+    {
+        lock_guard<mutex> g(m_lock);
+        m_job = j;
+        m_remaining = 5;
+        ++m_generation;
+        m_wake.notify_all();
+    }
+
+    /// Block until the last worker finishes. Call before ending the capture.
+    void wait()
+    {
+        unique_lock<mutex> g(m_lock);
+        m_finished.wait(g, [&] { return !m_remaining; });
+    }
+
+    /// Wake and join all workers while their synchronization objects remain alive.
+    ~Pool()
+    {
+        {
+            lock_guard<mutex> g(m_lock);
+            m_stop = true;
+            m_wake.notify_all();
+        }
+        for (auto& t : m_threads)
+            t.join();
+    }
+
+private:
+    /**
+     * @brief Wait for each generation and report completion even on an idle lane.
+     *
+     * @param id Zero-based worker index. Lane zero belongs to the coordinator.
+     */
+    void _worker(int id)
+    {
+        static const char* names[] = {"Physics 1", "Physics 2", "Physics 3", "AI", "Network"};
         TS_THREAD(id + 1, names[id]);
         (void)names;
         unsigned seen = 0;
         for (;;)
         {
-            unique_lock<mutex> guard(lock);
-            wake.wait(guard, [&] { return stop || generation != seen; });
-            if (stop)
+            unique_lock<mutex> guard(m_lock);
+            m_wake.wait(guard, [&] { return m_stop || m_generation != seen; });
+            if (m_stop)
                 return;
-            seen = generation;
-            Job j = job;
+            seen = m_generation;
+            Job j = m_job;
             guard.unlock();
             if (id >= 3 || id < j.workers)
-                work(id, j);
+                _work(id, j);
             guard.lock();
-            if (!--remaining)
-                finished.notify_one();
+            if (!--m_remaining)
+                m_finished.notify_one();
         }
     }
-    void work(int id, Job j)
+
+    /**
+     * @brief Run synthetic CPU spans and optional shared lock contention.
+     *
+     * @param id Worker index selecting a cost profile.
+     * @param j Per-tick work parameters.
+     */
+    void _work(int id, Job j)
     {
         if (id < 3)
         {
-            TS_SCOPE(Physics, "Physics");
+            TS_SCOPE(kPhysics, "Physics");
             {
-                TS_SCOPE(Physics, "Broad phase");
+                TS_SCOPE(kPhysics, "Broad phase");
                 burn((1600 + j.players * 3) / j.workers);
             }
             {
-                TS_SCOPE(Physics, "Narrow phase");
+                TS_SCOPE(kPhysics, "Narrow phase");
                 burn((1800 + j.bullets * 3) / j.workers);
             }
             {
-                TS_SCOPE(Physics, "Resolution");
+                TS_SCOPE(kPhysics, "Resolution");
                 burn(200);
             }
         }
         else if (id == 3)
         {
-            TS_SCOPE(Planning, "AI update");
+            TS_SCOPE(kPlanning, "AI update");
             {
-                TS_SCOPE(Planning, "Perception");
+                TS_SCOPE(kPlanning, "Perception");
                 burn(450 + j.players);
             }
             {
-                TS_SCOPE(Planning, "Planning");
+                TS_SCOPE(kPlanning, "Planning");
                 burn(250 + j.players * 2);
             }
         }
         else
         {
-            TS_SCOPE(Network, "Network");
+            TS_SCOPE(kNetwork, "Network");
             {
-                TS_SCOPE(Network, "Encode");
+                TS_SCOPE(kNetwork, "Encode");
                 burn(240 + j.players);
             }
             {
-                TS_SCOPE(Network, "Decode");
+                TS_SCOPE(kNetwork, "Decode");
                 burn(180);
             }
         }
         if (j.pressure)
         {
-            unique_lock<mutex> hold(contention, defer_lock);
+            unique_lock<mutex> hold(m_contention, defer_lock);
             {
-                TS_SCOPE(Main, "Mutex wait");
+                TS_SCOPE(kMain, "Mutex wait");
                 hold.lock();
             }
             {
-                TS_SCOPE(Main, "Critical section");
+                TS_SCOPE(kMain, "Critical section");
                 burn(j.pressure);
             }
         }
     }
 
-  public:
-    Pool()
-    {
-        for (int i = 0; i < 5; ++i)
-            threads.emplace_back(&Pool::worker, this, i);
-    }
-    void launch(Job j)
-    {
-        lock_guard<mutex> g(lock);
-        job = j;
-        remaining = 5;
-        ++generation;
-        wake.notify_all();
-    }
-    void wait()
-    {
-        unique_lock<mutex> g(lock);
-        finished.wait(g, [&] { return !remaining; });
-    }
-    ~Pool()
-    {
-        {
-            lock_guard<mutex> g(lock);
-            stop = true;
-            wake.notify_all();
-        }
-        for (auto &t : threads)
-            t.join();
-    }
+    mutex m_lock;                  ///< Guards job publication, generation and completion.
+    mutex m_contention;            ///< Separate test lock used to induce visible worker stalls.
+    condition_variable m_wake;     ///< Notifies sleeping workers of a new generation or shutdown.
+    condition_variable m_finished; ///< Wakes the coordinator after every lane has checked in.
+    unsigned m_generation = 0;     ///< Dispatch sequence, including idle lanes.
+    int m_remaining = 0;           ///< Lanes still owing a completion for this generation.
+    bool m_stop = false;           ///< Shutdown request protected by the dispatch mutex.
+    Job m_job{};                   ///< Snapshot copied before releasing the dispatch mutex.
+    vector<thread> m_threads;      ///< Five persistent lanes joined by the destructor.
 };
+
+/// One deferred event with enough information for bounded fan-out.
 struct Work
 {
-    uint64_t origin;
-    int generation;
+    uint64_t origin; ///< Tick that started this cascade.
+    int generation;  ///< Distance from the root event. Five is the last level.
 };
+
+/// Synthetic test driver. No gameplay or physics engine is involved.
 struct Arena
 {
-    Pool pool;
-    queue<Work> events;
-    uint64_t checksum = 0;
-    void step(Controls &c, uint64_t tick)
+    Pool pool;             ///< Owns workers throughout the experiment.
+    queue<Work> events;    ///< FIFO of pending synthetic events retained between ticks.
+    uint64_t checksum = 0; ///< Deterministic workload fingerprint for comparing builds.
+
+    /**
+     * @brief Dispatch workers, drain a bounded event batch and join before return.
+     *
+     * @param c Live controls, sampled on the coordinator.
+     * @param tick Monotonic simulation sequence.
+     */
+    void step(Controls& c, uint64_t tick)
     {
-        TS_SCOPE(Main, "Simulation");
-        int players = c.players, bullets = players * c.rate / 20 + int(tick % 33), allocs = c.allocs,
-            budget = c.budget;
+        TS_SCOPE(kMain, "Simulation");
+        int players = c.players, bullets = players * c.rate / 20 + int(tick % 33), allocs = c.allocs, budget = c.budget;
         TS_COUNTER("Players", players);
         TS_COUNTER("Bullets", bullets);
         TS_COUNTER("Shield tests", bullets * (2 + tick % 5));
         pool.launch({players, bullets, c.workers, c.pressure});
         {
-            TS_SCOPE(Main, "Controllers");
+            TS_SCOPE(kMain, "Controllers");
             burn(340 + int(tick % 17) * 21);
         }
         if (c.burst.exchange(false))
@@ -250,13 +329,13 @@ struct Arena
         int processed = 0;
         [[maybe_unused]] auto cause = events.empty() ? tick : events.front().origin;
         {
-            TS_SCOPE(Queue, "Drain queue");
+            TS_SCOPE(kQueue, "Drain queue");
             while (!events.empty() && processed < budget)
             {
                 auto w = events.front();
                 events.pop();
                 {
-                    TS_SCOPE(Queue, "Explosion");
+                    TS_SCOPE(kQueue, "Explosion");
                     burn(105);
                 }
                 if (w.generation < 5 && events.size() + 3 <= 4096)
@@ -271,10 +350,10 @@ struct Arena
         TS_COUNTER("Queue depth", events.size());
         TS_COUNTER("Oldest ticks", events.empty() ? 0 : tick - events.front().origin);
         {
-            TS_SCOPE(Memory, "Allocation churn");
+            TS_SCOPE(kMemory, "Allocation churn");
             for (int i = 0; i < allocs; ++i)
             {
-                auto *p = new volatile unsigned char[4096];
+                auto* p = new volatile unsigned char[4096];
                 p[0] = 1;
                 p[4095] = 2;
                 delete[] p;
@@ -284,18 +363,25 @@ struct Arena
         if (c.spike.exchange(false))
         {
             TS_MARK("CPU spike", tick);
-            TS_SCOPE(Main, "Injected stall");
+            TS_SCOPE(kMain, "Injected stall");
             burn(23000);
         }
         {
-            TS_SCOPE(Main, "Join workers");
+            TS_SCOPE(kMain, "Join workers");
             pool.wait();
         }
         checksum = checksum * 31 + bullets + processed * 17 + events.size();
     }
 };
 } // namespace
-int main(int argc, char **argv)
+/**
+ * @brief Drive a paced synthetic workload until signalled or the tick limit is reached.
+ *
+ * @param argc Argument count including executable name.
+ * @param argv Pairs of option names and integer values.
+ * @return Zero on success, nonzero on invalid setup.
+ */
+int main(int argc, char** argv)
 try
 {
     Controls c;
@@ -315,8 +401,8 @@ try
         else
             throw invalid_argument("unknown option");
     }
-    signal(SIGINT, [](int) { stopping = 1; });
-    signal(SIGTERM, [](int) { stopping = 1; });
+    signal(SIGINT, [](int) { g_stopping = 1; });
+    signal(SIGTERM, [](int) { g_stopping = 1; });
     TS_THREAD(0, "Main");
 #if TICKSCOPE_ENABLED
     auto stream = tickscope::Stream::create(port, c);
@@ -328,7 +414,7 @@ try
     Arena arena;
     auto next = steady_clock::now();
     uint64_t i = 0;
-    while (!stopping && (!ticks || i < uint64_t(ticks)))
+    while (!g_stopping && (!ticks || i < uint64_t(ticks)))
     {
         c.tick = ++i;
 #if TICKSCOPE_ENABLED
@@ -345,7 +431,7 @@ try
         arena.step(c, i);
         TS_COUNTER("Process CPU us", processCpu() - cpuStart);
         TS_END();
-        next += microseconds(Period);
+        next += microseconds(kPeriod);
         this_thread::sleep_until(next);
         if (steady_clock::now() > next + milliseconds(100))
             next = steady_clock::now();
@@ -356,7 +442,7 @@ try
     printf("ticks=%llu checksum=%llu\n", (unsigned long long)i, (unsigned long long)arena.checksum);
     return 0;
 }
-catch (const exception &e)
+catch (const exception& e)
 {
     fprintf(stderr, "%s\n", e.what());
     return 1;

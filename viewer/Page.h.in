@@ -1,1 +1,2 @@
-constexpr char Page[] = R"TSHTML(@HTML@)TSHTML";
+/// Embedded offline browser application with a source port placeholder.
+constexpr char kPage[] = R"TSHTML(@HTML@)TSHTML";

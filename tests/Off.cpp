@@ -1,7 +1,17 @@
-#undef TICKSCOPE_ENABLED
-#define TICKSCOPE_ENABLED 0
-#include "TickScope.h"
+/** @file
+ * @brief Translation unit built without recorder calls.
+ */
 
+#undef TICKSCOPE_ENABLED
+/// Force disabled instrumentation in this translation unit.
+#define TICKSCOPE_ENABLED 0
+#include <tickscope/TickScope.h>
+
+/**
+ * @brief Check that disabled macros discard argument side effects.
+ *
+ * @return True when no test expression ran.
+ */
 bool compiledOut()
 {
     int n = 0;

@@ -1,5 +1,7 @@
 # TickScope
 
+[Public SDK](include/public/tickscope/) · [Private headers](include/private/) · [Implementation](src/) · [CMake integration and documentation](docs/SDK.md)
+
 Inspect live C++ frame timings, counters and events in a browser. The Linux kit runs on x86-64 Ubuntu and WSL2. All binaries are static. The viewer embeds its HTML, JavaScript and styles and works offline.
 
 ## Run the release
@@ -55,14 +57,14 @@ The checksum covers synthetic work counts. It is independent of scheduling and t
 
 ## Integrate the recorder
 
-Link the CMake TickScope target to enable recording. For an uninstrumented target, provide the include directory alone. TICKSCOPE_ENABLED defaults to zero. All TS macros then discard their arguments. Keep instrumentation expressions free of side effects.
+Link the CMake TickScope target to enable recording. For an uninstrumented target, link TickScope::Headers or add only include/public to your search path. TICKSCOPE_ENABLED defaults to zero. All TS macros then discard their arguments. Keep instrumentation expressions free of side effects.
 
 ```cpp
-#include "TickScope.h"
+#include <tickscope/TickScope.h>
 
 void update(unsigned long long tick, int bullets)
 {
-    TS_BEGIN(tick, tickscope::Mode::Detail, 0x3);
+    TS_BEGIN(tick, tickscope::Mode::eDetail, 0x3);
     {
         TS_SCOPE(1, "Tick");
         TS_COUNTER("Active bullets", bullets);
