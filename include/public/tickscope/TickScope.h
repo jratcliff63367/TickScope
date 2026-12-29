@@ -7,7 +7,14 @@
  */
 #pragma once
 
+#if defined(TICKSCOPE_WASM_SINGLE)
+#if !defined(__wasm32__) || defined(__wasm_atomics__)
+#error TICKSCOPE_WASM_SINGLE requires single-threaded wasm32
+#endif
+#include <stdint.h>
+#else
 #include <cstdint>
+#endif
 
 #ifndef TICKSCOPE_ENABLED
 /// Set consistently per target. Zero erases all instrumentation argument evaluation.
@@ -39,9 +46,14 @@ enum class Kind : uint8_t
     Marker = eMarker    ///< Compatibility spelling for 0.1 captures.
 };
 
-constexpr unsigned kMaxThreads = 16;         ///< Exclusive upper bound for a writer slot.
+#if defined(TICKSCOPE_WASM_SINGLE)
+constexpr unsigned kMaxThreads = 1; ///< One synchronous writer on the browser event loop.
+constexpr unsigned kHistory = 8;    ///< Bounded backlog between browser inspector polls.
+#else
+constexpr unsigned kMaxThreads = 16; ///< Exclusive upper bound for a writer slot.
+constexpr unsigned kHistory = 64;    ///< Maximum pending frames before producers start dropping ticks.
+#endif
 constexpr unsigned kMaxEvents = 512;         ///< Shared per-lane budget across all event kinds per tick.
-constexpr unsigned kHistory = 64;            ///< Maximum pending frames before producers start dropping ticks.
 constexpr unsigned MaxThreads = kMaxThreads; ///< Legacy spelling for the slot bound.
 constexpr unsigned MaxEvents = kMaxEvents;   ///< Legacy spelling for the event bound.
 constexpr unsigned History = kHistory;       ///< Legacy spelling for the pending frame bound.

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TickScope · Browser client</title>
+<style>
+  body { background:#0e141b; color:#e7eef6; font:16px/1.5 system-ui; margin:0 }
+  header { display:flex; flex-wrap:wrap; gap:18px; align-items:center; padding:12px 20px }
+  strong { color:#56e0bb }
+  button { background:#203445; border:1px solid #426179; color:inherit; padding:8px 16px; border-radius:5px; cursor:pointer }
+  iframe[hidden] { display:none }
+  iframe { display:block; width:100%; height:calc(100vh - 68px); min-height:720px; border:0 }
+  output { color:#a7bbcf; font-variant-numeric:tabular-nums }
+</style>
+<header><strong>WASM · Synthetic client</strong>
+<button id="burst" disabled>Inject CPU burst</button>
+<button id="detach" disabled>Separate viewer</button>
+<output id="progress">Loading…</output></header>
+<iframe title="TickScope inspector" id="inspector"></iframe>
+<script type="module">
+  import { createTickScope, tickScopeImports } from "./TickScope.js";
+  const progress = document.querySelector("#progress");
+  const inspector = document.querySelector("#inspector");
+  const detach = document.querySelector("#detach");
+  const burst = document.querySelector("#burst");
+  try {
+    const bytes = await (await fetch("./profile.wasm")).arrayBuffer();
+    const { instance } = await WebAssembly.instantiate(bytes, { tickscope: tickScopeImports });
+    const source = window.tickScope = createTickScope(instance.exports);
+    const url = "./viewer.html#wasm";
+    inspector.src = url;
+    let tick = 0, inject = 0, popup = null;
+    burst.disabled = detach.disabled = false;
+    burst.onclick = () => { inject = 1; };
+    detach.onclick = () => {
+      if (popup && !popup.closed) return popup.focus();
+      popup = window.open(url, "_blank", "popup,width=1400,height=960");
+      if (!popup) return;
+      inspector.src = "about:blank";
+      inspector.hidden = true;
+    };
+    function step() {
+      if (popup?.closed) {
+        popup = null;
+        inspector.hidden = false;
+        inspector.src = url;
+      }
+      const checksum = instance.exports.runTick(++tick, source.mode, source.mask, inject);
+      inject = 0;
+      if (tick % 15 === 0) progress.textContent = "Tick " + tick + " · checksum " + (checksum >>> 0);
+      requestAnimationFrame(step);
+    }
+    step();
+  } catch (e) {
+    progress.textContent = "Cannot start Wasm client · " + e.message;
+  }
+</script>
+</html>
