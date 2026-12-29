@@ -530,10 +530,29 @@
     function alertUser(t) {
       $("notice").textContent = t;
     }
+    // Only the explicitly selected same-origin browser mode can reach the client.
+    const wasmMode = location.hash === "#wasm";
+    const consumer = Symbol("TickScope inspector");
+    let source;
+    function browserSource() {
+      const host = window.parent === window ? window.opener : window.parent;
+      if (!host || host.closed || !host.tickScope) throw Error("Client unavailable");
+      if (source !== host.tickScope) {
+        source = host.tickScope;
+        source.attach(consumer);
+      }
+      return source;
+    }
+    if (wasmMode) {
+      $("origin").textContent = "WebAssembly · local";
+      $("work").hidden = true;
+      $("work").style.display = "none";
+    }
     async function command(key, v) {
       if (!online || offline) return;
       pending.set(key, Date.now() + 450);
       try {
+        if (wasmMode) return browserSource().command(consumer, key, Number(v));
         let res = await fetch("/control/" + key + "/" + v, { method: "POST" });
         if (!res.ok) throw Error();
       } catch {
@@ -1032,8 +1051,13 @@
       let delay = 16;
       try {
         if (offline) return;
-        const r = await fetch("/frames/" + session + "/" + cursor, { signal: AbortSignal.timeout(2000) });
-        const batch = await r.json();
+        let batch;
+        if (wasmMode) {
+          batch = browserSource().pull(consumer);
+        } else {
+          const r = await fetch("/frames/" + session + "/" + cursor, { signal: AbortSignal.timeout(2000) });
+          batch = await r.json();
+        }
         if (offline) return;
         if (session !== batch.session) {
           historyFrames = [];
@@ -1067,7 +1091,7 @@
         failed = true;
         online = false;
         status();
-        alertUser("Viewer unreachable · retrying");
+        alertUser(wasmMode ? "Wasm client unavailable or another inspector took over" : "Viewer unreachable · retrying");
         delay = 600;
       } finally {
         setTimeout(poll, delay);

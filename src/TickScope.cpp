@@ -3,22 +3,78 @@
  */
 
 #include <tickscope/TickScope.h>
+#if defined(TICKSCOPE_WASM_SINGLE)
+/// Browser monotonic milliseconds. This import must never reenter the module.
+extern "C" __attribute__((import_module("tickscope"), import_name("now"))) double tsNow() noexcept;
+/// Freestanding builds have no assertion runtime.
+#define TS_CHECK(condition)                                                                                            \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (!(condition))                                                                                              \
+            __builtin_trap();                                                                                          \
+    } while (false)
+#else
 #include <atomic>
 #include <cassert>
 #include <chrono>
+/// Check recorder invariants in native debug builds.
+#define TS_CHECK(condition) assert(condition)
+#endif
 
 namespace tickscope
 {
 namespace
 {
 Frame g_frames[kHistory]; ///< Preallocated ring. A slot cannot be reused until the consumer releases it.
-alignas(64) std::atomic<uint64_t> g_head{0}; ///< Published count. Release exposes completed writes.
-alignas(64) std::atomic<uint64_t> g_tail{0}; ///< Number returned by the reader. Acquire before reusing a slot.
-std::atomic<uint64_t> g_dropped{0};          ///< Full-ring rejection count, independent of per-lane overflow.
+#if defined(TICKSCOPE_WASM_SINGLE)
+using Index = uint64_t; ///< Only one execution thread accesses this ring.
+/// The browser has one writer and no TLS runtime.
+#define TS_LOCAL
+#else
+using Index = std::atomic<uint64_t>; ///< Native producer and consumer run independently.
+/// Independent registration state per native writer.
+#define TS_LOCAL thread_local
+#endif
+alignas(64) Index g_head{0}; ///< Completed frames visible to the consumer.
+alignas(64) Index g_tail{0}; ///< Frames returned to the producer.
+Index g_dropped{0};          ///< Whole ticks rejected by a full ring.
+
+/// @param index Published sequence owned by the other side of the ring.
+/// @return Sequence after acquiring any preceding writes.
+uint64_t acquire(const Index& index) noexcept
+{
+#if defined(TICKSCOPE_WASM_SINGLE)
+    return index;
+#else
+    return index.load(std::memory_order_acquire);
+#endif
+}
+
+/// @param index Sequence owned by this caller or an independent loss counter.
+/// @return Snapshot without imposing cross-thread ordering.
+uint64_t readLocal(const Index& index) noexcept
+{
+#if defined(TICKSCOPE_WASM_SINGLE)
+    return index;
+#else
+    return index.load(std::memory_order_relaxed);
+#endif
+}
+
+/// @param index Producer or consumer sequence to advance after finishing slot access.
+void publish(Index& index) noexcept
+{
+#if defined(TICKSCOPE_WASM_SINGLE)
+    ++index;
+#else
+    index.fetch_add(1, std::memory_order_release);
+#endif
+}
+
 Frame* g_current = nullptr; ///< Coordinator publishes this pointer to workers through the caller’s dispatch barrier.
-thread_local unsigned g_slot = kMaxThreads; ///< Unregistered sentinel until this writer claims a lane.
-thread_local const char* g_label = nullptr; ///< Borrowed name for subsequent writes on this thread.
-thread_local uint16_t g_depth = 0;          ///< Number of successfully reserved open scopes on this thread.
+TS_LOCAL unsigned g_slot = kMaxThreads; ///< Unregistered sentinel until this writer claims a lane.
+TS_LOCAL const char* g_label = nullptr; ///< Borrowed name for subsequent writes on this thread.
+TS_LOCAL uint16_t g_depth = 0;          ///< Number of successfully reserved open scopes on this thread.
 
 /**
  * @brief Read the recorder clock.
@@ -27,8 +83,12 @@ thread_local uint16_t g_depth = 0;          ///< Number of successfully reserved
  */
 uint64_t now() noexcept
 {
+#if defined(TICKSCOPE_WASM_SINGLE)
+    return static_cast<uint64_t>(tsNow() * 1000000.0);
+#else
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
         .count();
+#endif
 }
 
 /**
@@ -60,18 +120,18 @@ Event* append(Kind kind, const char* name, uint32_t category, int64_t number) no
 
 void thread(unsigned slot, const char* name) noexcept
 {
-    assert(g_depth == 0 && slot < kMaxThreads);
+    TS_CHECK(g_depth == 0 && slot < kMaxThreads);
     g_slot = slot;
     g_label = name;
 }
 
 void begin(uint64_t tick, Mode mode, uint32_t mask) noexcept
 {
-    assert(!g_current);
+    TS_CHECK(!g_current);
     if (mode == Mode::eOff)
         return;
-    auto h = g_head.load(std::memory_order_relaxed);
-    if (h - g_tail.load(std::memory_order_acquire) >= kHistory)
+    auto h = readLocal(g_head);
+    if (h - acquire(g_tail) >= kHistory)
     {
         ++g_dropped;
         return;
@@ -80,7 +140,7 @@ void begin(uint64_t tick, Mode mode, uint32_t mask) noexcept
     g_current->tick = tick;
     g_current->mode = mode;
     g_current->mask = mode == Mode::eDetail ? mask : 0;
-    g_current->dropped = g_dropped.load(std::memory_order_relaxed);
+    g_current->dropped = readLocal(g_dropped);
     for (auto& lane : g_current->lanes)
     {
         lane.count = 0;
@@ -95,7 +155,7 @@ void end() noexcept
         return;
     g_current->durationNs = now() - g_current->startNs;
     g_current = nullptr;
-    g_head.fetch_add(1, std::memory_order_release);
+    publish(g_head);
 }
 
 bool recording() noexcept
@@ -130,18 +190,18 @@ void value(Kind kind, const char* name, int64_t number) noexcept
 
 const Frame* front() noexcept
 {
-    auto t = g_tail.load(std::memory_order_relaxed);
-    return t == g_head.load(std::memory_order_acquire) ? nullptr : &g_frames[t % kHistory];
+    auto t = readLocal(g_tail);
+    return t == acquire(g_head) ? nullptr : &g_frames[t % kHistory];
 }
 
 void pop() noexcept
 {
     if (front())
-        g_tail.fetch_add(1, std::memory_order_release);
+        publish(g_tail);
 }
 
 uint64_t droppedFrames() noexcept
 {
-    return g_dropped.load(std::memory_order_relaxed);
+    return readLocal(g_dropped);
 }
 } // namespace tickscope

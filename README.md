@@ -2,6 +2,20 @@
 
 [Public SDK](include/public/tickscope/) · [Private headers](include/private/) · [Implementation](src/) · [CMake integration and documentation](docs/SDK.md)
 
+## Try the WebAssembly client
+
+Build with Zig 0.13.0 (or the equivalent Python ziglang package) and Python 3.
+
+```bash
+bash scripts/wasm.sh
+python3 scripts/standalone.py
+python3 -m http.server 9142 --bind 127.0.0.1 --directory build/browser
+```
+
+Open [the browser demo](http://127.0.0.1:9142/). Inject a CPU burst, select its marker and inspect the nested work. Switch among Off, Statistics and Detailed scopes. Separate viewer opens a second window. The inspector reads local WebAssembly memory through a same-origin adapter. No native telemetry service runs. For an offline embedded viewer, open build/TickScope-Wasm.html directly.
+
+[Integrate a single-threaded Wasm client](docs/SDK.md#freestanding-webassembly-client) with the same C++ instrumentation macros and capture format. The Linux package below remains a separate native example.
+
 Inspect live C++ frame timings, counters and events in a browser. The Linux kit runs on x86-64 Ubuntu and WSL2. All binaries are static. The viewer embeds its HTML, JavaScript and styles and works offline.
 
 ## Run the release
